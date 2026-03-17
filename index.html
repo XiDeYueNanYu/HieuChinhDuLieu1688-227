@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Tool Xử Lý Dữ Liệu 1688 v29 - Special Note Mode</title>
+    <style>
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; max-width: 1000px; margin: 20px auto; padding: 20px; background-color: #eef2f3; }
+        .container { background: white; padding: 25px; border-radius: 8px; box-shadow: 0 4px 15px rgba(0,0,0,0.1); }
+        h2 { color: #2c3e50; text-align: center; margin-top: 0; }
+        textarea { width: 100%; height: 220px; padding: 12px; border: 1px solid #ced4da; border-radius: 5px; font-size: 14px; box-sizing: border-box; }
+        .controls { margin: 20px 0; display: flex; justify-content: center; gap: 15px; }
+        button { padding: 12px 30px; font-weight: bold; cursor: pointer; border: none; border-radius: 5px; transition: all 0.2s; }
+        .btn-process { background-color: #ff4500; color: white; }
+        .btn-process:hover { background-color: #e63e00; transform: translateY(-1px); }
+        .btn-copy { background-color: #007bff; color: white; }
+        .btn-copy:hover { background-color: #0069d9; }
+        #modeStatus { display: inline-block; padding: 6px 15px; border-radius: 20px; font-size: 13px; font-weight: bold; margin-bottom: 12px; text-transform: uppercase; display: none; }
+        .mode-1 { background-color: #d1ecf1; color: #0c5460; border: 1px solid #bee5eb; }
+        .mode-2 { background-color: #d4edda; color: #155724; border: 1px solid #c3e6cb; }
+        .mode-3 { background-color: #fff3cd; color: #856404; border: 1px solid #ffeeba; }
+        #output { background-color: #f8f9fa; white-space: pre-wrap; min-height: 300px; border: 2px dashed #dee2e6; padding: 20px; border-radius: 5px; color: #333; position: relative; }
+        #toast { position: fixed; bottom: 30px; left: 50%; transform: translateX(-50%); background-color: #333; color: #fff; padding: 12px 25px; border-radius: 30px; font-size: 14px; opacity: 0; transition: opacity 0.3s, bottom 0.3s; z-index: 1000; pointer-events: none; }
+        #toast.show { opacity: 1; bottom: 50px; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h2>Hệ Thống Xử Lý 1688 v29 (Special Note Mode)</h2>
+    <textarea id="inputData" placeholder="Dán nội dung vào đây..."></textarea>
+    <div class="controls">
+        <button class="btn-process" onclick="processData()">XỬ LÝ DỮ LIỆU</button>
+        <button class="btn-copy" onclick="copyResult()">COPY KẾT QUẢ</button>
+    </div>
+    <div id="modeStatus"></div>
+    <div id="output"></div>
+</div>
+<div id="toast"></div>
+
+<script>
+    const invalidNames = ["库存", "个", "规格", "颜色", "选择", "件", "容量", "起批", "库存不足", "到", "承诺", "券后", "价格"]; 
+
+    function showToast(message) {
+        const toast = document.getElementById('toast');
+        toast.innerText = message;
+        toast.classList.add('show');
+        setTimeout(() => { toast.classList.remove('show'); }, 2000);
+    }
+
+    function cleanImageUrl(url) {
+        if (!url) return "";
+        return url.split('.jpg_sum')[0] + ".jpg";
+    }
+
+    function formatToStandardPrice(integral, decimal) {
+        let cleanInt = integral.replace(/\s/g, '').replace(/🔺/g, '');
+        let cleanDec = decimal ? decimal.replace(/\s/g, '').replace(/🔺/g, '') : "00";
+        if (cleanDec.length === 1) cleanDec += "0";
+        return `¥${cleanInt},${cleanDec.substring(0,2)}`;
+    }
+
+    function cleanAndFormatPrice(text) {
+        if (!text) return "";
+        let tempText = text.replace(/🔺/g, ' '); 
+        return tempText.replace(/¥\s*(\d[\d\s]*)(?:[\s.]+(\d[\d\s]{0,1}))?/g, (match, g1, g2) => {
+            return formatToStandardPrice(g1, g2);
+        });
+    }
+
+    function processData() {
+        let raw = document.getElementById('inputData').value;
+        if (!raw.trim()) return showToast("Dữ liệu trống!");
+
+        // Phân loại Chế độ
+        if (raw.includes("◤")) {
+            updateModeUI(3);
+            processMode1(raw, true); // Chế độ 3 dùng chung logic Mode 1 nhưng có flag Note
+        } else if (raw.includes("价格")) {
+            updateModeUI(1);
+            processMode1(raw, false);
+        } else {
+            updateModeUI(2);
+            processMode2(raw);
+        }
+        showToast("Đã xử lý!");
+    }
+
+    function updateModeUI(mode) {
+        const statusEl = document.getElementById('modeStatus');
+        statusEl.style.display = 'inline-block';
+        statusEl.innerText = "Chế độ " + mode;
+        statusEl.className = "mode-" + mode;
+    }
+
+    function processMode1(raw, useNotePrices = false) {
+        let part1 = "", part2 = "", part3 = "", part4 = "";
+        
+        // Trích xuất các ghi chú ◤...◥ nếu là Chế độ 3
+        let notePrices = [];
+        if (useNotePrices) {
+            let noteRegex = /◤([\s\S]*?)◥/g;
+            let m;
+            while ((m = noteRegex.exec(raw)) !== null) {
+                notePrices.push(m[1].trim());
+            }
+        }
+
+        let urlIdx = raw.indexOf("URL:");
+        if (urlIdx !== -1) {
+            part4 = raw.substring(urlIdx).trim();
+            raw = raw.substring(0, urlIdx);
+        }
+
+        let qhIdx = raw.indexOf("券后");
+        let jgIdx = raw.indexOf("价格");
+        if (qhIdx !== -1 && jgIdx !== -1) part1 = raw.substring(qhIdx, jgIdx);
+
+        if (jgIdx !== -1) {
+            let endP2 = -1;
+            const seps = ["优惠", "权益", "服务", "发货"];
+            for (let sep of seps) {
+                let pos = raw.indexOf(sep, jgIdx);
+                if (pos !== -1 && (endP2 === -1 || pos < endP2)) endP2 = pos;
+            }
+            if (endP2 !== -1) {
+                part2 = raw.substring(jgIdx, endP2);
+                part3 = raw.substring(endP2);
+            } else {
+                part2 = raw.substring(jgIdx);
+                part3 = "";
+            }
+        } else {
+            part3 = raw;
+        }
+
+        let cleanP1 = cleanAndFormatPrice(part1).trim();
+        let cleanP2 = "";
+        if (part2) {
+            if (part2.includes("~")) {
+                cleanP2 = cleanAndFormatPrice(part2).trim();
+            } else {
+                let p2Items = [];
+                let readyP2 = part2.replace(/🔺/g, ' ');
+                let p2Regex = /¥\s*(\d[\d\s]*)(?:[\s.]+(\d[\d\s]{0,1}))?([^\/¥]*)/g;
+                let m2;
+                while ((m2 = p2Regex.exec(readyP2)) !== null) {
+                    let price = formatToStandardPrice(m2[1], m2[2]);
+                    let extra = m2[3].replace(/\s+/g, '').trim(); 
+                    p2Items.push(extra ? `${price} ${extra}` : price);
+                }
+                cleanP2 = p2Items.length > 0 ? "价格:\n" + p2Items.join('\n') : "";
+            }
+        }
+
+        let items = [];
+        let segments = part3.split('🔺').map(s => s.trim()).filter(s => s !== "");
+        let cursor = 0;
+        let noteIdx = 0;
+
+        while (cursor < segments.length) {
+            let seg = segments[cursor];
+
+            if (seg.includes("[Ảnh:")) {
+                let imgMatch = seg.match(/\[Ảnh:\s*(https?:\/\/[^\]]+)\]/);
+                let imgLink = imgMatch ? cleanImageUrl(imgMatch[1]) : "[Lỗi ảnh]";
+                let name = "[Khuyết danh]";
+                let price = "[Khuyết giá]";
+
+                // Tìm tên sản phẩm
+                if (cursor + 1 < segments.length && !segments[cursor+1].includes("[Ảnh:") && segments[cursor+1] !== "¥") {
+                    name = segments[cursor + 1];
+                    cursor++; 
+                }
+
+                // Xử lý Giá
+                if (useNotePrices && noteIdx < notePrices.length) {
+                    // Ưu tiên lấy từ ghi chú ◤...◥
+                    price = "◤" + notePrices[noteIdx] + "◥";
+                    noteIdx++;
+                    // Bỏ qua cụm ¥ cũ nếu có để tránh lệch cursor
+                    if (cursor + 1 < segments.length && segments[cursor+1] === "¥") cursor += 2;
+                } else if (cursor + 1 < segments.length && segments[cursor + 1] === "¥") {
+                    // Logic Mode 1 cũ
+                    if (segments[cursor + 2]) {
+                        let pm = segments[cursor + 2].match(/(\d[\d\s]*)(?:[\s.]+(\d[\d\s]{0,1}))?/);
+                        if (pm) price = formatToStandardPrice(pm[1], pm[2]);
+                        cursor += 2;
+                    }
+                }
+                items.push(`${imgLink}\n${name}\n${price}`);
+            }
+            cursor++;
+        }
+
+        let cleanP3 = items.join('\n\n');
+        document.getElementById('output').innerText = [cleanP1, cleanP2, cleanP3, part4].filter(s => s && s.trim() !== "").join('\n\n');
+    }
+
+    function processMode2(raw) {
+        let dataOnly = raw.split("URL:")[0];
+        let segments = dataOnly.split('🔺').map(s => s.trim()).filter(s => s !== "");
+        let results = [];
+        for (let i = 0; i < segments.length; i++) {
+            if (segments[i] === "¥") {
+                let name = "[Khuyết danh]";
+                let price = "[Khuyết giá]";
+                if (i > 0) {
+                    let prev = segments[i-1];
+                    if (!invalidNames.includes(prev) && !/^\d+$/.test(prev)) name = prev;
+                }
+                if (segments[i+1]) {
+                    let pm = segments[i+1].match(/(\d[\d\s]*)(?:[\s.]+(\d[\d\s]{0,1}))?/);
+                    if (pm) price = formatToStandardPrice(pm[1], pm[2]);
+                }
+                results.push(`${name}  ${price}`);
+            }
+        }
+        let out = [...new Set(results)].join('\n');
+        document.getElementById('output').innerText = out ? "◤" + out + "◥" : "";
+    }
+
+    function copyResult() {
+        const out = document.getElementById('output').innerText;
+        if (!out) return showToast("Trống!");
+        navigator.clipboard.writeText(out).then(() => showToast("Đã copy!"));
+    }
+</script>
+</body>
+</html>
